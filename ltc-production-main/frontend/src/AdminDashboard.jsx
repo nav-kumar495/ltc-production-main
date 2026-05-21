@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, Users, UploadCloud, GraduationCap, BookOpen, CheckCircle, AlertCircle, LayoutDashboard, FileText, Search, LogOut, Menu, Scan, Printer, X } from 'lucide-react'
+import { Plus, Users, UploadCloud, GraduationCap, BookOpen, CheckCircle, AlertCircle, LayoutDashboard, FileText, Search, LogOut, Menu, Scan, Printer, X, Trash2, ClipboardList, Lock, Unlock, Clock } from 'lucide-react'
 import Papa from 'papaparse'
 import * as XLSX from 'xlsx'
 import ScrollToTop from './ScrollToTop'
 import { QRCodeSVG } from 'qrcode.react'
 import { Html5QrcodeScanner, Html5Qrcode } from 'html5-qrcode'
+import TimetablePanel from './TimetablePanel'
+
 
 export default function AdminDashboard() {
   const [users, setUsers] = useState([])
@@ -76,13 +78,88 @@ export default function AdminDashboard() {
   }, [])
 
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
-  const [facultyForm, setFacultyForm] = useState({ name: '', email: '', department: '', division: '', school: '', panel: '', is_primary: false })
+  const [facultyForm, setFacultyForm] = useState({ name: '', email: '', department: '', division: '', school: '', panel: '', is_primary: false, gender: '' })
 
   const [isLtcModalOpen, setIsLtcModalOpen] = useState(false)
   const [ltcForm, setLtcForm] = useState({ name: '', email: '', role_type: 'member' })
 
   const [isStudentModalOpen, setIsStudentModalOpen] = useState(false)
-  const [studentForm, setStudentForm] = useState({ name: '', email: '', department: '', semester: '', division: '', school: '', panel: '' })
+  const [studentForm, setStudentForm] = useState({ name: '', email: '', prn: '', department: '', semester: '', division: '', school: '', panel: '', gender: '' })
+
+  const [squadData, setSquadData] = useState({ locked: false, students: [], faculties: [], squadLeaders: [] });
+  const [squadLeaders, setSquadLeaders] = useState([]);
+  const [isShuffling, setIsShuffling] = useState(false);
+  const [selectedSquad, setSelectedSquad] = useState('Surya');
+  const [squadViewTab, setSquadViewTab] = useState('master');
+  const [squadStudentSearch, setSquadStudentSearch] = useState('');
+
+  const fetchSquadState = async () => {
+    try {
+      const res = await fetch('http://localhost:5001/api/admin/squad-allocation-state', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setSquadData(data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch squad allocation state', err);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'squads') {
+      fetchSquadState();
+    }
+  }, [activeTab]);
+
+  const handleShuffleSquads = async () => {
+    if (squadData.locked) {
+      alert("Squad allocation is locked. Unlock it first to shuffle.");
+      return;
+    }
+    if (!window.confirm("Are you sure you want to shuffle students and faculty randomly into squads?")) {
+      return;
+    }
+    setIsShuffling(true);
+    try {
+      const res = await fetch('http://localhost:5001/api/admin/shuffle-squads', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json();
+      alert(data.message);
+      if (res.ok) {
+        fetchSquadState();
+        fetchUsers();
+      }
+    } catch (err) {
+      alert('Error shuffling squads: ' + err.message);
+    } finally {
+      setIsShuffling(false);
+    }
+  };
+
+  const handleToggleSquadLock = async () => {
+    const action = squadData.locked ? 'unlock' : 'lock';
+    if (!window.confirm(`Are you sure you want to ${action} squad allocations?`)) {
+      return;
+    }
+    try {
+      const endpoint = squadData.locked ? 'unlock-squads' : 'lock-squads';
+      const res = await fetch(`http://localhost:5001/api/admin/${endpoint}`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json();
+      alert(data.message);
+      if (res.ok) {
+        fetchSquadState();
+      }
+    } catch (err) {
+      alert('Error toggling lock status: ' + err.message);
+    }
+  };
 
   const [bulkData, setBulkData] = useState({ faculty: [], students: [], errors: [] })
   const [bulkInsuranceData, setBulkInsuranceData] = useState([])
@@ -92,9 +169,17 @@ export default function AdminDashboard() {
   const [docForm, setDocForm] = useState({ name: '', url: '', target_role: 'all' })
   const [facultySearch, setFacultySearch] = useState('')
   const [studentSearch, setStudentSearch] = useState('')
+  const [selectedSchool, setSelectedSchool] = useState('')
+  const [selectedDepartment, setSelectedDepartment] = useState('')
+  const [selectedDivision, setSelectedDivision] = useState('')
+  const [selectedPanel, setSelectedPanel] = useState('')
   const [selectedUserForFeedback, setSelectedUserForFeedback] = useState(null)
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false)
   const [feedbackList, setFeedbackList] = useState([])
+  const [currentBatchSearch, setCurrentBatchSearch] = useState('')
+  const [isUploadingBatch, setIsUploadingBatch] = useState(false)
+  const [selectedStudentForms, setSelectedStudentForms] = useState(null)
+  const [isFormsModalOpen, setIsFormsModalOpen] = useState(false)
 
   const navigate = useNavigate()
   const token = localStorage.getItem('token')
@@ -105,6 +190,155 @@ export default function AdminDashboard() {
     localStorage.removeItem('user')
     navigate('/')
   }
+
+  const processBatchData = async (data) => {
+    if (!data || data.length === 0) {
+      alert('The file appears to be empty or could not be read.');
+      return;
+    }
+    
+    const identifiers = [];
+    data.forEach(row => {
+      let value = '';
+      for (let k in row) {
+        if (!k) continue;
+        const cleanKey = k.replace(/^\uFEFF/, '').toLowerCase().trim().replace(/['"]+/g, '');
+        if (cleanKey === 'prn' || cleanKey === 'email' || cleanKey === 'student_id' || cleanKey === 'student id' || cleanKey === 'identifier') {
+          value = String(row[k]).trim();
+          break;
+        }
+      }
+      if (!value) {
+        for (let k in row) {
+          const valStr = String(row[k]).trim();
+          if (valStr.includes('@') || /^[A-Za-z0-9]{5,20}$/.test(valStr)) {
+            value = valStr;
+            break;
+          }
+        }
+      }
+      if (value) {
+        identifiers.push(value);
+      }
+    });
+
+    if (identifiers.length === 0) {
+      alert('No valid student identifiers (PRN or Email) found in the file. Ensure the headers include "prn" or "email".');
+      return;
+    }
+
+    const firstVal = identifiers[0] || '';
+    const matchType = firstVal.includes('@') ? 'email' : 'prn';
+
+    setIsUploadingBatch(true);
+    try {
+      const res = await fetch('http://localhost:5001/api/admin/set-current-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ identifiers, matchType })
+      });
+      const resData = await res.json();
+      alert(resData.message);
+      if (res.ok) {
+        fetchUsers();
+      }
+    } catch (err) {
+      alert('Error updating batch: ' + err.message);
+    } finally {
+      setIsUploadingBatch(false);
+    }
+  };
+
+  const handleBatchFileUpload = (e) => {
+    const file = e.target.files[0]
+    if (!file) return
+    const fileName = file.name.toLowerCase()
+
+    if (fileName.endsWith('.csv')) {
+      Papa.parse(file, {
+        header: true, skipEmptyLines: true,
+        complete: (results) => processBatchData(results.data),
+        error: () => alert('Error parsing CSV file.')
+      })
+    } else if (fileName.endsWith('.xlsx') || fileName.endsWith('.xls')) {
+      const reader = new FileReader()
+      reader.onload = (evt) => {
+        try {
+          const bstr = evt.target.result
+          const workbook = XLSX.read(bstr, { type: 'binary' })
+          const wsname = workbook.SheetNames[0]
+          const ws = workbook.Sheets[wsname]
+          const data = XLSX.utils.sheet_to_json(ws)
+          processBatchData(data)
+        } catch (err) {
+          alert('Error parsing Excel file.')
+        }
+      }
+      reader.onerror = () => alert('Error reading Excel file.')
+      reader.readAsBinaryString(file)
+    } else {
+      alert('Unsupported format. Please upload CSV or XLSX.')
+    }
+    e.target.value = null;
+  };
+
+  const handleClearBatch = async () => {
+    if (!window.confirm("Are you sure you want to clear all students from the current active LTC batch?")) return;
+    try {
+      const res = await fetch('http://localhost:5001/api/admin/clear-current-batch', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const resData = await res.json();
+      alert(resData.message);
+      if (res.ok) {
+        fetchUsers();
+      }
+    } catch (err) {
+      alert('Error clearing batch: ' + err.message);
+    }
+  };
+
+  const handleToggleStudentBatch = async (userId, inBatch) => {
+    try {
+      const res = await fetch('http://localhost:5001/api/admin/toggle-student-batch', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ user_id: userId, in_batch: inBatch })
+      });
+      if (res.ok) {
+        fetchUsers();
+      } else {
+        const errData = await res.json();
+        alert(errData.message || 'Failed to update student batch status');
+      }
+    } catch (err) {
+      alert('Error updating batch status: ' + err.message);
+    }
+  };
+
+  const handleResetDatabase = async () => {
+    if (!window.confirm("WARNING: This will permanently delete ALL students, faculties, LTC members, insurance policies, feedback, schedules, evaluations, attendance records, and documents from the database (the Admin account will remain). This action cannot be undone. Do you wish to proceed?")) {
+      return;
+    }
+    
+    try {
+      const res = await fetch('http://localhost:5001/api/admin/reset-database', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (res.ok) {
+        alert(data.message);
+        fetchUsers();
+        fetchDocuments();
+      } else {
+        alert(data.message || 'Failed to reset database');
+      }
+    } catch (err) {
+      alert('Error resetting database: ' + err.message);
+    }
+  };
 
   const handleViewFeedback = async (userId, userName) => {
     setSelectedUserForFeedback({ id: userId, name: userName })
@@ -143,7 +377,10 @@ export default function AdminDashboard() {
         return
       }
       const data = await res.json()
-      if (res.ok) setUsers(data.users || [])
+      if (res.ok) {
+        setUsers(data.users || [])
+        setSquadLeaders(data.squadLeaders || [])
+      }
     } catch (err) {
       console.error('Failed to fetch users', err)
     }
@@ -172,10 +409,50 @@ export default function AdminDashboard() {
       u.email.toLowerCase().includes(facultySearch.toLowerCase()) ||
       (u.department && u.department.toLowerCase().includes(facultySearch.toLowerCase()))))
 
-  const students = users.filter(u => u.role === 'student' &&
-    (u.name.toLowerCase().includes(studentSearch.toLowerCase()) ||
+  const availableSchools = Array.from(new Set(users.filter(u => u.role === 'student' && u.school).map(u => u.school))).sort();
+  
+  const availableDepartments = Array.from(new Set(
+    users.filter(u => u.role === 'student' && u.department && (!selectedSchool || u.school === selectedSchool))
+      .map(u => u.department)
+  )).sort();
+
+  const availableDivisions = Array.from(new Set(
+    users.filter(u => u.role === 'student' && u.division && (!selectedSchool || u.school === selectedSchool) && (!selectedDepartment || u.department === selectedDepartment))
+      .map(u => u.division)
+  )).sort();
+
+  const availablePanels = Array.from(new Set(
+    users.filter(u => u.role === 'student' && u.panel).map(u => u.panel)
+  )).sort();
+
+  const students = users.filter(u => {
+    if (u.role !== 'student') return false;
+    
+    const matchesSearch = u.name.toLowerCase().includes(studentSearch.toLowerCase()) ||
       u.email.toLowerCase().includes(studentSearch.toLowerCase()) ||
-      (u.department && u.department.toLowerCase().includes(studentSearch.toLowerCase()))))
+      (u.department && u.department.toLowerCase().includes(studentSearch.toLowerCase()));
+      
+    if (!matchesSearch) return false;
+    
+    if (selectedSchool && u.school !== selectedSchool) return false;
+    
+    if (selectedDepartment && u.department !== selectedDepartment) return false;
+    
+    if (selectedDivision && u.division !== selectedDivision) return false;
+    
+    if (selectedPanel && u.panel !== selectedPanel) return false;
+    
+    return true;
+  });
+
+  const currentBatchStudents = users.filter(u => u.role === 'student' && u.in_current_batch);
+  
+  const filteredCurrentBatch = currentBatchStudents.filter(u => 
+    u.name.toLowerCase().includes(currentBatchSearch.toLowerCase()) ||
+    u.email.toLowerCase().includes(currentBatchSearch.toLowerCase()) ||
+    (u.prn && u.prn.toLowerCase().includes(currentBatchSearch.toLowerCase()))
+  );
+
   const ltcMembers = users.filter(u => u.role === 'ltc_member')
 
   const handleAddFaculty = async (e) => {
@@ -190,7 +467,7 @@ export default function AdminDashboard() {
       if (res.ok) {
         alert(data.message)
         setIsFacultyModalOpen(false)
-        setFacultyForm({ name: '', email: '', department: '', division: '', school: '', panel: '', is_primary: false })
+        setFacultyForm({ name: '', email: '', department: '', division: '', school: '', panel: '', is_primary: false, gender: '' })
         fetchUsers()
       } else {
         alert(data.message || 'Failed to add faculty')
@@ -231,7 +508,7 @@ export default function AdminDashboard() {
       if (res.ok) {
         alert(data.message)
         setIsStudentModalOpen(false)
-        setStudentForm({ name: '', email: '', department: '', semester: '', division: '', school: '', panel: '' })
+        setStudentForm({ name: '', email: '', prn: '', department: '', semester: '', division: '', school: '', panel: '', gender: '' })
         fetchUsers()
       } else {
         alert(data.message || 'Failed to add student')
@@ -532,14 +809,28 @@ export default function AdminDashboard() {
             <GraduationCap size={16} /> Manage Students
           </button>
           <button
+            className={`sidebar-item ${activeTab === 'current_batch' ? 'active' : ''}`}
+            onClick={() => { setActiveTab('current_batch'); if (isMobile) setIsSidebarOpen(false); }}
+          >
+            <ClipboardList size={16} /> Current LTC Batch
+          </button>
+          <button
             className={`sidebar-item ${activeTab === 'ltcmembers' ? 'active' : ''}`}
             onClick={() => { setActiveTab('ltcmembers'); if (isMobile) setIsSidebarOpen(false); }}
           >
             <Users size={16} /> LTC Members
+          </button>           <button
+            className={`sidebar-item ${activeTab === 'squads' ? 'active' : ''}`}
+            onClick={() => { setActiveTab('squads'); if (isMobile) setIsSidebarOpen(false); }}
+          >
+            <Users size={16} /> Squad Allocation
           </button>
-
-          <div className="sidebar-separator" />
-          <p className="sidebar-section-label">Data</p>
+          <button
+            className={`sidebar-item ${activeTab === 'timetable' ? 'active' : ''}`}
+            onClick={() => { setActiveTab('timetable'); if (isMobile) setIsSidebarOpen(false); }}
+          >
+            <Clock size={16} /> Immersion Timetable
+          </button>
           <button
             className={`sidebar-item ${activeTab === 'bulk' ? 'active' : ''}`}
             onClick={() => { setActiveTab('bulk'); if (isMobile) setIsSidebarOpen(false); }}
@@ -555,7 +846,10 @@ export default function AdminDashboard() {
         </nav>
 
         {/* Footer */}
-        <div className="sidebar-footer">
+        <div className="sidebar-footer" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <button className="sidebar-item logout" style={{ color: '#ef4444' }} onClick={handleResetDatabase}>
+            <Trash2 size={16} /> Reset Database
+          </button>
           <button className="sidebar-item logout" onClick={handleLogout}>
             <LogOut size={16} /> Sign Out
           </button>
@@ -571,6 +865,10 @@ export default function AdminDashboard() {
             </button>
             <h1 style={{ fontSize: '18px', margin: 0 }}>Admin Portal</h1>
           </div>
+        )}
+
+        {activeTab === 'timetable' && (
+          <TimetablePanel />
         )}
 
         {activeTab === 'faculty' && (
@@ -602,7 +900,7 @@ export default function AdminDashboard() {
             <div style={{ overflowX: 'auto' }}>
               <table className="data-table">
                 <thead>
-                  <tr><th>ID</th><th>Name</th><th>Email</th><th>Division</th><th>School</th><th>Department</th><th>Assigned Panels</th><th>Role Type</th><th>Actions</th></tr>
+                  <tr><th>ID</th><th>Name</th><th>Email</th><th>Division</th><th>School</th><th>Department</th><th>Assigned Panels</th><th>Role Type</th><th>Batch Status</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {faculties.map(u => (
@@ -622,6 +920,23 @@ export default function AdminDashboard() {
                         </div>
                       </td>
                       <td><span className={`badge ${u.is_primary ? 'badge-primary' : 'badge-secondary'}`}>{u.is_primary ? 'Primary' : 'Secondary'}</span></td>
+                      <td>
+                        <button 
+                          className="btn" 
+                          style={{ 
+                            padding: '4px 8px', 
+                            fontSize: '12px', 
+                            background: u.in_current_batch ? '#22c55e' : 'transparent',
+                            borderColor: u.in_current_batch ? '#22c55e' : '#cbd5e1',
+                            color: u.in_current_batch ? '#ffffff' : '#64748b',
+                            width: '100px',
+                            margin: 0
+                          }} 
+                          onClick={() => handleToggleStudentBatch(u.id, !u.in_current_batch)}
+                        >
+                          {u.in_current_batch ? 'In Batch' : '+ Add Batch'}
+                        </button>
+                      </td>
                       <td>
                         <button className="btn btn-outline" style={{ padding: '4px 8px', fontSize: '12px' }} onClick={() => handleViewFeedback(u.id, u.name)}>
                           Feedback
@@ -670,15 +985,103 @@ export default function AdminDashboard() {
               />
             </div>
 
+            <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginBottom: '24px', alignItems: 'center', background: '#f8fafc', padding: '16px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+              <div style={{ flex: '1 1 200px', minWidth: '150px' }}>
+                <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', color: '#64748b', textTransform: 'uppercase', marginBottom: '6px', letterSpacing: '0.5px' }}>Filter by School</label>
+                <select 
+                  className="input-field" 
+                  style={{ margin: 0, width: '100%', height: '42px' }}
+                  value={selectedSchool}
+                  onChange={(e) => {
+                    setSelectedSchool(e.target.value);
+                    setSelectedDepartment('');
+                    setSelectedDivision('');
+                  }}
+                >
+                  <option value="">All Schools</option>
+                  {availableSchools.map(school => (
+                    <option key={school} value={school}>{school}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ flex: '1 1 200px', minWidth: '150px' }}>
+                <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', color: '#64748b', textTransform: 'uppercase', marginBottom: '6px', letterSpacing: '0.5px' }}>Filter by Department</label>
+                <select 
+                  className="input-field" 
+                  style={{ margin: 0, width: '100%', height: '42px' }}
+                  value={selectedDepartment}
+                  onChange={(e) => {
+                    setSelectedDepartment(e.target.value);
+                    setSelectedDivision('');
+                  }}
+                >
+                  <option value="">All Departments</option>
+                  {availableDepartments.map(dept => (
+                    <option key={dept} value={dept}>{dept}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ flex: '1 1 200px', minWidth: '150px' }}>
+                <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', color: '#64748b', textTransform: 'uppercase', marginBottom: '6px', letterSpacing: '0.5px' }}>Filter by Division</label>
+                <select 
+                  className="input-field" 
+                  style={{ margin: 0, width: '100%', height: '42px' }}
+                  value={selectedDivision}
+                  onChange={(e) => setSelectedDivision(e.target.value)}
+                >
+                  <option value="">All Divisions</option>
+                  {availableDivisions.map(div => (
+                    <option key={div} value={div}>{div}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ flex: '1 1 200px', minWidth: '150px' }}>
+                <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', color: '#64748b', textTransform: 'uppercase', marginBottom: '6px', letterSpacing: '0.5px' }}>Filter by Panel</label>
+                <select 
+                  className="input-field" 
+                  style={{ margin: 0, width: '100%', height: '42px' }}
+                  value={selectedPanel}
+                  onChange={(e) => setSelectedPanel(e.target.value)}
+                >
+                  <option value="">All Panels</option>
+                  {availablePanels.map(p => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </div>
+
+              {(selectedSchool || selectedDepartment || selectedDivision || selectedPanel) && (
+                <button 
+                  className="btn btn-outline" 
+                  style={{ alignSelf: 'flex-end', height: '42px', padding: '0 16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  onClick={() => {
+                    setSelectedSchool('');
+                    setSelectedDepartment('');
+                    setSelectedDivision('');
+                    setSelectedPanel('');
+                  }}
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
+
             <div style={{ overflowX: 'auto' }}>
               <table className="data-table">
                 <thead>
-                  <tr><th>ID</th><th>Name</th><th>Email</th><th>Division</th><th>School</th><th>Panel</th><th>Squad</th><th>Room</th><th>Barcode</th><th>Insurance</th><th>Actions</th></tr>
+                  <tr><th>ID</th><th>Name</th><th>Email</th><th>Division</th><th>School</th><th>Panel</th><th>Squad</th><th>Room</th><th>Barcode</th><th>Onboarding</th><th>Batch Status</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {students.map(u => (
                     <tr key={u.id}>
-                      <td>#{u.id}</td><td>{u.name}</td><td>{u.email}</td>
+                      <td>#{u.id}</td>
+                      <td>
+                        {u.name}
+                      </td>
+                      <td>{u.email}</td>
                       <td>
                         <select className="input-field" style={{ margin: 0, padding: '4px 8px', width: 'auto' }}
                           value={u.division || ''} onChange={(e) => handleUpdateDivision(u.id, e.target.value)}>
@@ -705,17 +1108,56 @@ export default function AdminDashboard() {
                           <option value="PD">PD</option>
                         </select>
                       </td>
-                      <td>{u.squad || '-'}</td>
+                      <td>
+                        {u.squad ? (
+                          <div>
+                            <div style={{ fontWeight: '500' }}>{u.squad}</div>
+                            {(() => {
+                              const leader = squadLeaders.find(sl => sl.squad_name === u.squad);
+                              return leader ? (
+                                <div style={{ fontSize: '10px', color: '#b45309', fontWeight: '700', marginTop: '2px' }}>
+                                  👤 {leader.name}
+                                </div>
+                              ) : null;
+                            })()}
+                          </div>
+                        ) : '-'}
+                      </td>
                       <td>{u.room || '-'}</td>
                       <td>{u.barcode || '-'}</td>
                       <td>
-                        <select className="input-field" style={{ margin: 0, padding: '4px 8px', width: 'auto' }}
-                          value={u.insurance ? 'true' : 'false'} onChange={(e) => handleUpdateInsurance(u.id, e.target.value)}>
-                          <option value="false">No</option>
-                          <option value="true">Yes</option>
-                        </select>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', whiteSpace: 'nowrap' }}>
+                          <span style={{ fontSize: '11px', color: u.insured ? '#22c55e' : '#64748b', fontWeight: '600' }}>
+                            🛡️ {u.insured ? 'Insured' : 'Pending'}
+                          </span>
+                          <span style={{ fontSize: '11px', color: u.undertaking_submitted ? '#22c55e' : '#64748b', fontWeight: '600' }}>
+                            📝 {u.undertaking_submitted ? 'Undertaking' : 'Pending'}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <button 
+                          className="btn" 
+                          style={{ 
+                            padding: '4px 8px', 
+                            fontSize: '12px', 
+                            background: u.in_current_batch ? '#22c55e' : 'transparent',
+                            borderColor: u.in_current_batch ? '#22c55e' : '#cbd5e1',
+                            color: u.in_current_batch ? '#ffffff' : '#64748b',
+                            width: '100px',
+                            margin: 0
+                          }} 
+                          onClick={() => handleToggleStudentBatch(u.id, !u.in_current_batch)}
+                        >
+                          {u.in_current_batch ? 'In Batch' : '+ Add Batch'}
+                        </button>
                       </td>
                       <td style={{ display: 'flex', gap: '8px' }}>
+                        {(u.insured || u.undertaking_submitted) && (
+                          <button className="btn btn-outline" style={{ padding: '4px 8px', fontSize: '12px', borderColor: '#6366f1', color: '#6366f1' }} onClick={() => { setSelectedStudentForms(u); setIsFormsModalOpen(true); }}>
+                            Forms
+                          </button>
+                        )}
                         {u.barcode && (
                           <button className="btn btn-outline" style={{ padding: '4px 8px', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px' }} onClick={() => { setSlipStudent(u); setIsSlipModalOpen(true); }}>
                             <Printer size={14} /> Slip
@@ -727,7 +1169,112 @@ export default function AdminDashboard() {
                       </td>
                     </tr>
                   ))}
-                  {students.length === 0 && <tr><td colSpan="11" style={{ textAlign: 'center' }}>No students found.</td></tr>}
+                  {students.length === 0 && <tr><td colSpan="12" style={{ textAlign: 'center' }}>No students found.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'current_batch' && (
+          <div className="glass-card animate-fade-in">
+            <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: isMobile ? 'flex-start' : 'center', gap: isMobile ? '16px' : '0', marginBottom: '24px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <ClipboardList className="text-primary" />
+                <div>
+                  <h2 style={{ fontSize: '20px', fontWeight: '700' }}>Current LTC Batch</h2>
+                  <p style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>Load and manage students currently attending LTC in the active batch.</p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '12px', width: isMobile ? '100%' : 'auto', flexDirection: isMobile ? 'column' : 'row', alignItems: 'center' }}>
+                <div style={{ position: 'relative', width: isMobile ? '100%' : 'auto' }}>
+                  <button className="btn btn-outline" style={{ width: '100%', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                    <UploadCloud size={16} /> {isUploadingBatch ? 'Uploading...' : 'Upload Batch File'}
+                    <input 
+                      type="file" 
+                      accept=".csv, .xlsx, .xls"
+                      onChange={handleBatchFileUpload}
+                      style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
+                      disabled={isUploadingBatch}
+                    />
+                  </button>
+                </div>
+                {currentBatchStudents.length > 0 && (
+                  <button className="btn" style={{ background: '#ef4444', borderColor: '#ef4444', width: isMobile ? '100%' : 'auto' }} onClick={handleClearBatch}>
+                    Clear Current Batch
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '24px', background: '#f8fafc', padding: '16px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+              <p style={{ fontSize: '14px', margin: 0, color: '#334155' }}>
+                <strong>Active Batch Size:</strong> {currentBatchStudents.length} students currently registered.
+              </p>
+              <p style={{ fontSize: '12px', margin: '4px 0 0 0', color: '#64748b' }}>
+                Tip: You can upload a list containing <strong>PRN</strong> or <strong>Email</strong> headers to set a new batch automatically. You can also manually add/remove students here and in the general student list.
+              </p>
+            </div>
+
+            <div className="search-wrapper" style={{ marginBottom: '20px' }}>
+              <Search className="search-icon" size={20} />
+              <input
+                type="text"
+                placeholder="Search within current batch..."
+                className="input-field"
+                value={currentBatchSearch}
+                onChange={(e) => setCurrentBatchSearch(e.target.value)}
+              />
+            </div>
+
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr><th>ID</th><th>Name</th><th>Email</th><th>PRN</th><th>School</th><th>Department</th><th>Panel</th><th>Squad</th><th>Room</th><th>Onboarding</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                  {filteredCurrentBatch.map(u => (
+                    <tr key={u.id}>
+                      <td>#{u.id}</td>
+                      <td>{u.name}</td>
+                      <td>{u.email}</td>
+                      <td>{u.prn || '-'}</td>
+                      <td>{u.school || '-'}</td>
+                      <td>{u.department || '-'}</td>
+                      <td>{u.panel || '-'}</td>
+                      <td>{u.squad || '-'}</td>
+                      <td>{u.room || '-'}</td>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', whiteSpace: 'nowrap' }}>
+                          <span style={{ fontSize: '11px', color: u.insured ? '#22c55e' : '#64748b', fontWeight: '600' }}>
+                            🛡️ {u.insured ? 'Insured' : 'Pending'}
+                          </span>
+                          <span style={{ fontSize: '11px', color: u.undertaking_submitted ? '#22c55e' : '#64748b', fontWeight: '600' }}>
+                            📝 {u.undertaking_submitted ? 'Undertaking' : 'Pending'}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          {(u.insured || u.undertaking_submitted) && (
+                            <button className="btn btn-outline" style={{ padding: '4px 8px', fontSize: '12px', borderColor: '#6366f1', color: '#6366f1' }} onClick={() => { setSelectedStudentForms(u); setIsFormsModalOpen(true); }}>
+                              Forms
+                            </button>
+                          )}
+                          <button className="btn btn-outline" style={{ padding: '4px 8px', fontSize: '12px', color: '#ef4444', borderColor: '#ef4444' }} onClick={() => handleToggleStudentBatch(u.id, false)}>
+                            Remove
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredCurrentBatch.length === 0 && (
+                    <tr>
+                      <td colSpan="11" style={{ textAlign: 'center', padding: '20px', color: '#64748b' }}>
+                        No students found in the current batch.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -906,6 +1453,387 @@ export default function AdminDashboard() {
           </div>
         )}
 
+        {activeTab === 'squads' && (
+          <div className="glass-card animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '32px', background: '#ffffff', borderRadius: '24px', border: '1px solid #e2e8f0', padding: '32px', boxShadow: '0 10px 40px rgba(0,0,0,0.02)' }}>
+            
+            {/* Header & Meta & Compact Actions */}
+            <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: isMobile ? 'flex-start' : 'center', gap: '20px', borderBottom: '1px solid #f1f5f9', paddingBottom: '20px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                <div style={{ background: '#f8fafc', color: '#0f172a', border: '1px solid #e2e8f0', padding: '12px', borderRadius: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Users size={28} />
+                </div>
+                <div>
+                  <h2 style={{ fontSize: '24px', fontWeight: '800', color: '#0f172a', margin: 0, letterSpacing: '-0.5px' }}>Squad Allocation & Registry Workspace</h2>
+                  <p style={{ fontSize: '13px', color: '#64748b', marginTop: '4px', fontWeight: '500' }}>
+                    Allocate active batch students and faculty mentors randomly into squads with optimal gender balancing.
+                  </p>
+                </div>
+              </div>
+              
+              {/* Header Right Action Buttons (Trigger Shuffle & Lock) */}
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', width: isMobile ? '100%' : 'auto' }}>
+                {squadData.locked && (
+                  <span style={{ fontSize: '12px', color: '#0f172a', background: '#f1f5f9', padding: '6px 12px', borderRadius: '50px', fontWeight: '700', border: '1px solid #cbd5e1', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <Lock size={12} /> Locked
+                  </span>
+                )}
+                <button 
+                  className="btn" 
+                  onClick={handleShuffleSquads} 
+                  disabled={squadData.locked || isShuffling}
+                  style={{
+                    background: squadData.locked ? '#f1f5f9' : '#0f172a',
+                    color: squadData.locked ? '#94a3b8' : '#ffffff',
+                    cursor: squadData.locked ? 'not-allowed' : 'pointer',
+                    padding: '8px 16px',
+                    fontSize: '12px',
+                    margin: 0,
+                    borderRadius: '50px',
+                    fontWeight: '700',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    boxShadow: 'none',
+                    border: '1px solid #cbd5e1'
+                  }}
+                >
+                  <Users size={14} />
+                  {isShuffling ? 'Allocating...' : 'Trigger Shuffle'}
+                </button>
+                <button 
+                  className="btn btn-outline" 
+                  onClick={handleToggleSquadLock}
+                  style={{
+                    borderColor: '#cbd5e1',
+                    color: '#0f172a',
+                    padding: '8px 16px',
+                    fontSize: '12px',
+                    margin: 0,
+                    borderRadius: '50px',
+                    fontWeight: '700',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  {squadData.locked ? <Unlock size={14} /> : <Lock size={14} />}
+                  {squadData.locked ? 'Unlock' : 'Lock Allocations'}
+                </button>
+              </div>
+            </div>
+
+            {/* MASTER REGISTRY OVERVIEW SECTION */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <h3 style={{ fontSize: '16px', fontWeight: '800', color: '#1e293b', margin: 0 }}>Master Registry Overview</h3>
+              </div>
+              
+              <div style={{ overflowX: 'auto', background: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '12px' }}>
+                <table className="data-table" style={{ margin: 0, width: '100%' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: '15%' }}>Squad Name</th>
+                      <th style={{ width: '35%' }}>Faculty Mentors</th>
+                      <th style={{ width: '25%' }}>Designated Squad Leader</th>
+                      <th style={{ width: '10%', textAlign: 'center' }}>Total Students</th>
+                      <th style={{ width: '15%', textAlign: 'center' }}>Gender Ratio</th>
+                      <th style={{ width: '10%', textAlign: 'center' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {['Surya', 'Aditya', 'Ravi', 'Divakar', 'Mitra', 'Martand', 'Dinkar', 'Prabhakar', 'Bhaskar', 'Tejonidhi'].map(squadName => {
+                      const squadStudents = squadData.students.filter(s => s.squad === squadName);
+                      const squadFaculties = squadData.faculties.filter(f => f.squad === squadName);
+                      const girlCount = squadStudents.filter(s => s.gender && s.gender.toLowerCase() === 'female').length;
+                      const boyCount = squadStudents.length - girlCount;
+                      const squadLeader = (squadData.squadLeaders || []).find(sl => sl.squad_name === squadName);
+
+                      return (
+                        <tr key={squadName} style={{ transition: 'all 0.2s' }}>
+                          <td style={{ verticalAlign: 'middle' }}>
+                            <span style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a' }}>
+                              {squadName}
+                            </span>
+                          </td>
+                          <td style={{ verticalAlign: 'middle' }}>
+                            {squadFaculties.length > 0 ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                {squadFaculties.map((f) => (
+                                  <span key={f.id} style={{ fontSize: '13px', fontWeight: '600', color: '#334155' }}>
+                                    {f.name} <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '400' }}>({f.department || 'Faculty'})</span>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span style={{ fontSize: '12px', color: '#64748b', fontStyle: 'italic', fontWeight: '500' }}>
+                                No Mentors Allocated
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ verticalAlign: 'middle' }}>
+                            {squadLeader ? (
+                              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                <span style={{ fontSize: '13px', fontWeight: '700', color: '#0f172a' }}>
+                                  {squadLeader.name}
+                                </span>
+                                <span style={{ fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}>
+                                  {squadLeader.prn || '-'}
+                                </span>
+                              </div>
+                            ) : (
+                              <span style={{ fontSize: '12.5px', color: '#64748b', fontStyle: 'italic' }}>
+                                Not Designated
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ textAlign: 'center', verticalAlign: 'middle', fontSize: '13.5px', color: '#0f172a' }}>
+                            {squadStudents.length}
+                          </td>
+                          <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>
+                            <div style={{ display: 'inline-flex', gap: '4px' }}>
+                              <span style={{ background: '#f1f5f9', color: '#0f172a', border: '1px solid #e2e8f0', padding: '4px 8px', borderRadius: '6px', fontSize: '11.5px', fontWeight: '700' }}>
+                                F: {girlCount}
+                              </span>
+                              <span style={{ background: '#f1f5f9', color: '#0f172a', border: '1px solid #e2e8f0', padding: '4px 8px', borderRadius: '6px', fontSize: '11.5px', fontWeight: '700' }}>
+                                M: {boyCount}
+                              </span>
+                            </div>
+                          </td>
+                          <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>
+                            <button 
+                              className="btn btn-outline" 
+                              style={{ padding: '6px 14px', borderRadius: '50px', fontSize: '12px', fontWeight: '700' }}
+                              onClick={() => {
+                                setSelectedSquad(squadName);
+                                document.getElementById('detailed-squad-workspace')?.scrollIntoView({ behavior: 'smooth' });
+                              }}
+                            >
+                              Inspect Details
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* SEPARATOR */}
+            <div style={{ borderTop: '2px dashed #e2e8f0', margin: '10px 0' }} />
+
+            {/* DETAILED SQUAD WORKSPACE SECTION */}
+            <div id="detailed-squad-workspace" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+              
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <h3 style={{ fontSize: '16px', fontWeight: '800', color: '#1e293b', margin: 0 }}>Detailed Squad Workspace</h3>
+              </div>
+
+              {/* Dropdown Control Row */}
+              <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: 'center', gap: '16px', background: '#f8fafc', padding: '16px 24px', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', width: isMobile ? '100%' : 'auto' }}>
+                  <span style={{ fontSize: '14px', fontWeight: '700', color: '#334155', whiteSpace: 'nowrap' }}>Select Squad:</span>
+                  <select 
+                    value={selectedSquad} 
+                    onChange={e => { setSelectedSquad(e.target.value); setSquadStudentSearch(''); }}
+                    className="input-field" 
+                    style={{ margin: 0, width: isMobile ? '100%' : '240px', padding: '10px 20px', borderRadius: '50px' }}
+                  >
+                    {['Surya', 'Aditya', 'Ravi', 'Divakar', 'Mitra', 'Martand', 'Dinkar', 'Prabhakar', 'Bhaskar', 'Tejonidhi'].map(name => (
+                      <option key={name} value={name}>{name}</option>
+                    ))}
+                  </select>
+                </div>
+                {selectedSquad && (() => {
+                  const squadStudents = squadData.students.filter(s => s.squad === selectedSquad);
+                  const squadFaculties = squadData.faculties.filter(f => f.squad === selectedSquad);
+                  const girlCount = squadStudents.filter(s => s.gender && s.gender.toLowerCase() === 'female').length;
+                  const boyCount = squadStudents.length - girlCount;
+                  return (
+                    <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '13px', fontWeight: '500', color: '#64748b' }}>
+                        Mentors: <span style={{ color: '#0f172a', fontWeight: '400' }}>{squadFaculties.length}</span>
+                      </span>
+                      <span style={{ fontSize: '13px', fontWeight: '500', color: '#64748b' }}>
+                        Students: <span style={{ color: '#0f172a', fontWeight: '400' }}>{squadStudents.length}</span>
+                      </span>
+                      <span style={{ fontSize: '13px', fontWeight: '500', color: '#64748b' }}>
+                        Girls: <span style={{ color: '#0f172a', fontWeight: '400' }}>{girlCount}</span>
+                      </span>
+                      <span style={{ fontSize: '13px', fontWeight: '500', color: '#64748b' }}>
+                        Boys: <span style={{ color: '#0f172a', fontWeight: '400' }}>{boyCount}</span>
+                      </span>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Main Workspace Split Layout */}
+              {selectedSquad ? (() => {
+                const squadName = selectedSquad;
+                const squadStudents = squadData.students.filter(s => s.squad === squadName);
+                const squadFaculties = squadData.faculties.filter(f => f.squad === squadName);
+                const squadLeader = (squadData.squadLeaders || []).find(sl => sl.squad_name === squadName);
+                
+                // Filter students within the squad based on search box input
+                const filteredSquadStudents = squadStudents.filter(s => 
+                  s.name.toLowerCase().includes(squadStudentSearch.toLowerCase()) ||
+                  (s.prn || '').toLowerCase().includes(squadStudentSearch.toLowerCase()) ||
+                  s.email.toLowerCase().includes(squadStudentSearch.toLowerCase())
+                );
+
+                return (
+                  <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '24px', alignItems: 'stretch' }}>
+                    
+                    {/* Left Column: Mentors & Leader Cards */}
+                    <div style={{ flex: '1', display: 'flex', flexDirection: 'column', gap: '20px', minWidth: '280px' }}>
+                      
+                      {/* Leader Card */}
+                      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontSize: '12px', fontWeight: '800', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Designated Squad Leader</span>
+                        </div>
+                        {squadLeader ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <span style={{ fontSize: '18px', fontWeight: '800', color: '#0f172a' }}>{squadLeader.name}</span>
+                            <span style={{ fontSize: '13px', color: '#64748b', fontWeight: '500' }}>{squadLeader.email}</span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', borderTop: '1px solid #e2e8f0', paddingTop: '10px', marginTop: '6px', fontSize: '12.5px', color: '#0f172a', fontWeight: '600' }}>
+                              <span>PRN: <code style={{ color: '#0f172a', fontFamily: 'monospace' }}>{squadLeader.prn || '-'}</code></span>
+                              {squadLeader.phone && <span>Phone: <code style={{ color: '#0f172a', fontFamily: 'monospace' }}>{squadLeader.phone}</code></span>}
+                            </div>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '13px', color: '#64748b', fontStyle: 'italic', fontWeight: '500' }}>
+                            No Squad Leader designated by LTC coordinators yet.
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Mentors Card */}
+                      <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontSize: '12px', fontWeight: '800', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Faculty Mentors</span>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                          {squadFaculties.length > 0 ? (
+                            squadFaculties.map(fac => (
+                              <div key={fac.id} style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                <span style={{ fontSize: '14px', fontWeight: '800', color: '#1e293b' }}>{fac.name}</span>
+                                <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '500' }}>{fac.email}</span>
+                                <span style={{ fontSize: '10px', background: '#f1f5f9', color: '#475569', padding: '2px 6px', borderRadius: '4px', alignSelf: 'flex-start', marginTop: '4px', fontWeight: '700' }}>
+                                  {fac.department || 'Faculty'}
+                                </span>
+                              </div>
+                            ))
+                          ) : (
+                            <span style={{ fontSize: '13px', color: '#94a3b8', fontStyle: 'italic' }}>
+                              No Mentors allocated.
+                            </span>
+                          )}
+                          {squadFaculties.length < 2 && (
+                            <div style={{ border: '1px dashed #cbd5e1', padding: '12px', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60px' }}>
+                              <span style={{ fontSize: '12px', color: '#94a3b8', fontStyle: 'italic' }}>Pending Faculty Mentor</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                    </div>
+
+                    {/* Right Column: Squad Members Registry Table */}
+                    <div style={{ flex: '2', minWidth: '320px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                      
+                      {/* Search and Table Title Row */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                        <h4 style={{ fontSize: '12px', fontWeight: '800', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px', margin: 0 }}>
+                          Allocated Students Registry ({filteredSquadStudents.length})
+                        </h4>
+                        {/* Quick Squad Registry Search */}
+                        <div style={{ position: 'relative', width: isMobile ? '100%' : '260px' }}>
+                          <Search size={14} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                          <input 
+                            type="text" 
+                            placeholder="Search squad members..." 
+                            value={squadStudentSearch}
+                            onChange={e => setSquadStudentSearch(e.target.value)}
+                            style={{ 
+                              width: '100%', 
+                              padding: '8px 12px 8px 34px', 
+                              border: '1px solid #cbd5e1', 
+                              borderRadius: '50px', 
+                              fontSize: '13px',
+                              outline: 'none',
+                              transition: 'all 0.2s'
+                            }}
+                            onFocus={e => e.target.style.borderColor = '#0f172a'}
+                            onBlur={e => e.target.style.borderColor = '#cbd5e1'}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Members Table */}
+                      <div style={{ overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '16px', background: '#ffffff' }}>
+                        <table className="data-table" style={{ margin: 0, width: '100%' }}>
+                          <thead>
+                            <tr>
+                              <th style={{ width: '40%' }}>Student Name</th>
+                              <th style={{ width: '25%' }}>PRN</th>
+                              <th style={{ width: '25%' }}>Email Address</th>
+                              <th style={{ width: '10%', textAlign: 'center' }}>Gender</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredSquadStudents.map(student => {
+                              const isFemale = student.gender && student.gender.toLowerCase() === 'female';
+                              return (
+                                <tr key={student.id}>
+                                  <td style={{ fontWeight: '700', color: '#1e293b', fontSize: '13.5px' }}>
+                                    {student.name}
+                                  </td>
+                                  <td style={{ fontSize: '12.5px', color: '#64748b', fontFamily: 'monospace' }}>{student.prn || '-'}</td>
+                                  <td style={{ fontSize: '12.5px', color: '#64748b' }}>{student.email}</td>
+                                  <td style={{ textAlign: 'center' }}>
+                                    <span 
+                                      style={{ 
+                                        fontSize: '10.5px', 
+                                        background: '#f1f5f9', 
+                                        color: '#0f172a', 
+                                        border: '1px solid #cbd5e1', 
+                                        padding: '4px 10px', 
+                                        borderRadius: '6px',
+                                        fontWeight: '800'
+                                      }}
+                                    >
+                                      {isFemale ? 'FEMALE' : 'MALE'}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                            {filteredSquadStudents.length === 0 && (
+                              <tr>
+                                <td colSpan="4" style={{ textAlign: 'center', color: '#94a3b8', fontStyle: 'italic', padding: '24px', fontSize: '13px' }}>
+                                  {squadStudentSearch ? 'No matching students found in this squad.' : 'No students allocated to this squad.'}
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                  </div>
+                );
+              })() : (
+                <div style={{ padding: '40px', textAlign: 'center', border: '1px dashed #cbd5e1', borderRadius: '16px' }}>
+                  <h3 style={{ fontSize: '14px', color: '#64748b' }}>Please select a squad from the dropdown to continue.</h3>
+                </div>
+              )}
+            </div>
+
+          </div>
+        )}
+
         {activeTab === 'documents' && (
           <div className="glass-card animate-fade-in">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
@@ -954,6 +1882,12 @@ export default function AdminDashboard() {
               <input type="email" placeholder="Email Address" className="input-field" required value={facultyForm.email} onChange={e => setFacultyForm({ ...facultyForm, email: e.target.value })} />
 
               <h3 style={{ fontSize: '14px', margin: '16px 0 8px' }}>Organizational Structure</h3>
+              <select className="input-field" required value={facultyForm.gender} onChange={e => setFacultyForm({ ...facultyForm, gender: e.target.value })} style={{ marginBottom: '16px' }}>
+                <option value="">-- Select Gender --</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
               <input type="text" placeholder="Division (e.g. DIV I)" className="input-field" value={facultyForm.division} onChange={e => setFacultyForm({ ...facultyForm, division: e.target.value })} />
               <input type="text" placeholder="School (e.g. SoCSE)" className="input-field" value={facultyForm.school} onChange={e => setFacultyForm({ ...facultyForm, school: e.target.value })} />
               <input type="text" placeholder="Department" className="input-field" required value={facultyForm.department} onChange={e => setFacultyForm({ ...facultyForm, department: e.target.value })} />
@@ -984,9 +1918,16 @@ export default function AdminDashboard() {
             <form onSubmit={handleAddStudent}>
               <input type="text" placeholder="Full Name" className="input-field" required value={studentForm.name} onChange={e => setStudentForm({ ...studentForm, name: e.target.value })} />
               <input type="email" placeholder="Email Address" className="input-field" required value={studentForm.email} onChange={e => setStudentForm({ ...studentForm, email: e.target.value })} />
+              <input type="text" placeholder="PRN (Optional, auto-generated if blank)" className="input-field" value={studentForm.prn} onChange={e => setStudentForm({ ...studentForm, prn: e.target.value })} />
               <input type="text" placeholder="Semester (e.g. 1st)" className="input-field" required value={studentForm.semester} onChange={e => setStudentForm({ ...studentForm, semester: e.target.value })} />
 
               <h3 style={{ fontSize: '14px', margin: '16px 0 8px' }}>Organizational Structure</h3>
+              <select className="input-field" required value={studentForm.gender} onChange={e => setStudentForm({ ...studentForm, gender: e.target.value })} style={{ marginBottom: '16px' }}>
+                <option value="">-- Select Gender --</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
               <input type="text" placeholder="Division (e.g. DIV I)" className="input-field" value={studentForm.division} onChange={e => setStudentForm({ ...studentForm, division: e.target.value })} />
               <input type="text" placeholder="School" className="input-field" value={studentForm.school} onChange={e => setStudentForm({ ...studentForm, school: e.target.value })} />
               <input type="text" placeholder="Department" className="input-field" value={studentForm.department} onChange={e => setStudentForm({ ...studentForm, department: e.target.value })} />
@@ -1190,6 +2131,48 @@ export default function AdminDashboard() {
              }}>
                <Printer size={18} /> Print Slip
              </button>
+          </div>
+        </div>
+      )}
+      {/* Student Onboarding Forms Modal */}
+      {isFormsModalOpen && selectedStudentForms && (
+        <div className="modal-overlay" style={{ zIndex: 1100 }}>
+          <div className="modal-content" style={{ maxWidth: '500px', padding: '32px', background: 'white', borderRadius: '16px', color: '#1e293b', textAlign: 'left' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+              <h3 style={{ fontSize: '18px', fontWeight: '700', margin: 0 }}>Onboarding Forms: {selectedStudentForms.name}</h3>
+              <button style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: '#94a3b8' }} onClick={() => setIsFormsModalOpen(false)}><X /></button>
+            </div>
+            
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              {/* Insurance */}
+              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                <h4 style={{ fontSize: '14px', fontWeight: '700', marginBottom: '8px', color: '#6366f1', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>🛡️ Insurance Details</h4>
+                {selectedStudentForms.insured ? (
+                  <div style={{ fontSize: '13px', color: '#475569', marginTop: '8px' }}>
+                    <p style={{ margin: '4px 0' }}><strong>Provider:</strong> {selectedStudentForms.provider || 'N/A'}</p>
+                    <p style={{ margin: '4px 0' }}><strong>Policy Number:</strong> {selectedStudentForms.policy_number || 'N/A'}</p>
+                  </div>
+                ) : (
+                  <p style={{ margin: '8px 0 0 0', fontSize: '13px', color: '#ef4444' }}>Not Submitted Yet</p>
+                )}
+              </div>
+
+              {/* Undertaking */}
+              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                <h4 style={{ fontSize: '14px', fontWeight: '700', marginBottom: '8px', color: '#6366f1', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>📝 Signed Undertaking</h4>
+                {selectedStudentForms.undertaking_submitted ? (
+                  <div style={{ fontSize: '13px', color: '#475569', marginTop: '8px' }}>
+                    <p style={{ margin: '4px 0' }}><strong>Signed Name:</strong> {selectedStudentForms.undertaking_signed_name || 'N/A'}</p>
+                    <p style={{ margin: '4px 0' }}><strong>Signed Date:</strong> {selectedStudentForms.undertaking_signed_date || 'N/A'}</p>
+                    <div style={{ margin: '8px 0 0 0', fontSize: '11px', color: '#64748b', fontStyle: 'italic', background: '#f1f5f9', padding: '8px', borderRadius: '6px' }}>
+                      "I hereby solemnly declare and undertake that I will adhere to all the rules, guidelines, and disciplinary standard practices set forth by the LTC program coordinators..."
+                    </div>
+                  </div>
+                ) : (
+                  <p style={{ margin: '8px 0 0 0', fontSize: '13px', color: '#ef4444' }}>Not Signed Yet</p>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

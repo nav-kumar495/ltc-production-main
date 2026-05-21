@@ -3,7 +3,7 @@ const pool = new Pool({
   user: 'postgres',
   host: 'localhost',
   database: 'ltc_db',
-  password: 'Pppp0000@',
+  password: 'root',
   port: 5432,
 });
 

@@ -12,6 +12,7 @@ import Programs from './Programs'
 import FivePillars from './FivePillars'
 import Campus from './Campus'
 import VerifySlip from './VerifySlip'
+import LtcMemberDashboard from './LtcMemberDashboard'
 
 function ScrollToTopOnRoute() {
   const { pathname } = useLocation();
@@ -78,6 +79,7 @@ export default function App() {
             <Route path="/admin" element={<AdminDashboard />} />
             <Route path="/faculty" element={<FacultyDashboard />} />
             <Route path="/student" element={<StudentDashboard />} />
+            <Route path="/ltc_member" element={<LtcMemberDashboard />} />
             <Route path="/verify" element={<VerifySlip />} />
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>

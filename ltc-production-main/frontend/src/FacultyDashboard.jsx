@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { GraduationCap, Calendar, CheckSquare, FileText, Activity, LayoutDashboard, ClipboardList, PenTool, Search, LogOut, MessageSquare, Users, Bell, Menu } from 'lucide-react'
+import { GraduationCap, Calendar, CheckSquare, FileText, Activity, LayoutDashboard, ClipboardList, PenTool, Search, LogOut, MessageSquare, Users, Bell, Menu, Clock } from 'lucide-react'
 import ScrollToTop from './ScrollToTop'
+import TimetablePanel from './TimetablePanel'
+
 
 export default function FacultyDashboard() {
   const [activeTab, setActiveTab] = useState('dashboard')
@@ -9,6 +11,9 @@ export default function FacultyDashboard() {
   const [schedules, setSchedules] = useState([])
   const [documents, setDocuments] = useState([])
   const [attendanceRecords, setAttendanceRecords] = useState([])
+  const [facultyInfo, setFacultyInfo] = useState(null)
+  const [squadLeader, setSquadLeader] = useState(null)
+  const [squadStudents, setSquadStudents] = useState([])
 
   const [scheduleForm, setScheduleForm] = useState({ title: '', date: '', time: '', panel: 'PA' })
   const [evalForm, setEvalForm] = useState({ student_id: '', schedule_id: '', marks: '', remarks: '', marking_scheme: '' })
@@ -172,6 +177,11 @@ export default function FacultyDashboard() {
       return
     }
     fetchDashboardData()
+
+    const interval = setInterval(() => {
+      fetchDashboardData()
+    }, 5000)
+    return () => clearInterval(interval)
   }, [])
 
   useEffect(() => {
@@ -206,8 +216,13 @@ export default function FacultyDashboard() {
       // Fetch assigned students
       const res = await apiFetch('http://localhost:5001/api/faculty/dashboard')
       if (!res) return
-      const data = await res.json()
-      if (res.ok) setStudents(data.data || [])
+      if (res.ok) {
+        const data = await res.json()
+        setStudents(data.data || [])
+        setFacultyInfo(data.facultyInfo || null)
+        setSquadLeader(data.squadLeader || null)
+        setSquadStudents(data.squadStudents || [])
+      }
 
       // Fetch Schedules
       const schedRes = await apiFetch('http://localhost:5001/api/schedules')
@@ -335,7 +350,7 @@ export default function FacultyDashboard() {
 
     const unmarked = []
     filteredStudents.forEach(st => {
-      if (selectedSchedule.panel === 'ALL' || selectedSchedule.panel === st.panel) {
+      if (selectedSchedule) {
         const existingRecord = attendanceRecords.find(a => a.student_id === st.id && a.schedule_id === selectedSchedule.id)
         if (!existingRecord) {
           unmarked.push({ student_id: st.id, schedule_id: selectedSchedule.id })
@@ -419,27 +434,7 @@ export default function FacultyDashboard() {
   };
 
   return (
-    <div className="dashboard-layout">
-      <style>{`
-        .sidebar-item-blue.active { background: linear-gradient(135deg, rgba(37,99,235,0.15), rgba(37,99,235,0.02)) !important; border-left: 4px solid #2563eb !important; color: #2563eb !important; }
-        .sidebar-item-purple.active { background: linear-gradient(135deg, rgba(124,58,237,0.15), rgba(124,58,237,0.02)) !important; border-left: 4px solid #7c3aed !important; color: #7c3aed !important; }
-        .sidebar-item-green.active { background: linear-gradient(135deg, rgba(16,185,129,0.15), rgba(16,185,129,0.02)) !important; border-left: 4px solid #10b981 !important; color: #10b981 !important; }
-        .sidebar-item-orange.active { background: linear-gradient(135deg, rgba(245,158,11,0.15), rgba(245,158,11,0.02)) !important; border-left: 4px solid #f59e0b !important; color: #f59e0b !important; }
-        .sidebar-item-pink.active { background: linear-gradient(135deg, rgba(236,72,153,0.15), rgba(236,72,153,0.02)) !important; border-left: 4px solid #ec4899 !important; color: #ec4899 !important; }
-        .sidebar-item-teal.active { background: linear-gradient(135deg, rgba(20,184,166,0.15), rgba(20,184,166,0.02)) !important; border-left: 4px solid #14b8a6 !important; color: #14b8a6 !important; }
-        .sidebar-item-indigo.active { background: linear-gradient(135deg, rgba(79,70,229,0.15), rgba(79,70,229,0.02)) !important; border-left: 4px solid #4f46e5 !important; color: #4f46e5 !important; }
-        
-        .sidebar-item:hover { background: rgba(255,255,255,0.05) !important; }
-        
-        .sidebar-section-label {
-          font-size: 11px !important;
-          font-weight: 700 !important;
-          color: #94a3b8 !important;
-          text-transform: uppercase !important;
-          letter-spacing: 1px !important;
-          margin: 20px 0 8px 16px !important;
-        }
-      `}</style>
+    <div className="dashboard-layout" style={{ display: 'flex', minHeight: '100vh', position: 'relative' }}>
       {/* Sidebar Navigation */}
       {isMobile && isSidebarOpen && (
         <div
@@ -455,43 +450,46 @@ export default function FacultyDashboard() {
         height: '100vh'
       }}>
         {/* Header */}
-        <div className="sidebar-header" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '20px 20px', gap: '4px' }}>
+        <div className="sidebar-header">
           {isMobile && (
-            <button className="sidebar-close-btn" style={{ alignSelf: 'flex-end', position: 'absolute', top: '10px', right: '10px' }} onClick={() => setIsSidebarOpen(false)}>×</button>
+            <button className="sidebar-close-btn" onClick={() => setIsSidebarOpen(false)}>×</button>
           )}
-          <img src="/ltc.png" alt="LTC Logo" style={{ width: '180px', height: '180px', objectFit: 'contain', marginBottom: '12px', marginLeft: '-5px' }} />
-          <p style={{ fontSize: '18px', fontWeight: '800', color: 'white', margin: 0, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Faculty Portal</p>
-          <p style={{ fontSize: '13px', color: '#94a3b8', margin: 0, fontWeight: '500' }}>{isPrimary ? 'Primary Faculty' : 'Secondary Faculty'}</p>
+          <img src="/ltc.png" alt="LTC Logo" className="sidebar-logo" />
+          <p className="sidebar-portal-label">Faculty Portal</p>
+          <p className="sidebar-sub-label">{isPrimary ? 'Primary Faculty' : 'Secondary Faculty'}</p>
         </div>
 
         {/* Nav */}
         <nav className="sidebar-nav">
           <p className="sidebar-section-label">Overview</p>
-          <button className={`sidebar-item sidebar-item-blue ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => { setActiveTab('dashboard'); if (isMobile) setIsSidebarOpen(false); }}>
+          <button className={`sidebar-item ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => { setActiveTab('dashboard'); if (isMobile) setIsSidebarOpen(false); }}>
             <GraduationCap size={16} /> My Overview
           </button>
-          <button className={`sidebar-item sidebar-item-purple ${activeTab === 'nri' ? 'active' : ''}`} onClick={() => { setActiveTab('nri'); if (isMobile) setIsSidebarOpen(false); }}>
+          <button className={`sidebar-item ${activeTab === 'nri' ? 'active' : ''}`} onClick={() => { setActiveTab('nri'); if (isMobile) setIsSidebarOpen(false); }}>
             <Users size={16} /> NRI Students
+          </button>
+          <button className={`sidebar-item ${activeTab === 'timetable' ? 'active' : ''}`} onClick={() => { setActiveTab('timetable'); if (isMobile) setIsSidebarOpen(false); }}>
+            <Clock size={16} /> Immersion Timetable
           </button>
 
           <div className="sidebar-separator" />
           <p className="sidebar-section-label">PERFORMANCE</p>
-          <button className={`sidebar-item sidebar-item-green ${activeTab === 'schedules' ? 'active' : ''}`} onClick={() => { setActiveTab('schedules'); if (isMobile) setIsSidebarOpen(false); }}>
+          <button className={`sidebar-item ${activeTab === 'schedules' ? 'active' : ''}`} onClick={() => { setActiveTab('schedules'); if (isMobile) setIsSidebarOpen(false); }}>
             <Calendar size={16} /> Activity Schedule
           </button>
-          <button className={`sidebar-item sidebar-item-orange ${activeTab === 'attendance' ? 'active' : ''}`} onClick={() => { setActiveTab('attendance'); if (isMobile) setIsSidebarOpen(false); }}>
+          <button className={`sidebar-item ${activeTab === 'attendance' ? 'active' : ''}`} onClick={() => { setActiveTab('attendance'); if (isMobile) setIsSidebarOpen(false); }}>
             <ClipboardList size={16} /> My Attendance
           </button>
-          <button className={`sidebar-item sidebar-item-pink ${activeTab === 'evaluate' ? 'active' : ''}`} onClick={() => { setActiveTab('evaluate'); if (isMobile) setIsSidebarOpen(false); }}>
+          <button className={`sidebar-item ${activeTab === 'evaluate' ? 'active' : ''}`} onClick={() => { setActiveTab('evaluate'); if (isMobile) setIsSidebarOpen(false); }}>
             <PenTool size={16} /> Evaluations & Marks
           </button>
 
           <div className="sidebar-separator" />
           <p className="sidebar-section-label">SUPPORT</p>
-          <button className={`sidebar-item sidebar-item-teal ${activeTab === 'guidelines' ? 'active' : ''}`} onClick={() => { setActiveTab('guidelines'); if (isMobile) setIsSidebarOpen(false); }}>
+          <button className={`sidebar-item ${activeTab === 'guidelines' ? 'active' : ''}`} onClick={() => { setActiveTab('guidelines'); if (isMobile) setIsSidebarOpen(false); }}>
             <FileText size={16} /> Docs & Guidelines
           </button>
-          <button className={`sidebar-item sidebar-item-indigo ${activeTab === 'feedback' ? 'active' : ''}`} onClick={() => { setActiveTab('feedback'); if (isMobile) setIsSidebarOpen(false); }}>
+          <button className={`sidebar-item ${activeTab === 'feedback' ? 'active' : ''}`} onClick={() => { setActiveTab('feedback'); if (isMobile) setIsSidebarOpen(false); }}>
             <MessageSquare size={16} /> Submit Feedback
           </button>
         </nav>
@@ -530,61 +528,135 @@ export default function FacultyDashboard() {
           </div>
         </div>
 
-        {activeTab === 'dashboard' && (
-          <div className="glass-card animate-fade-in">
-            <h2 style={{ fontSize: '20px', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <GraduationCap className="text-primary" /> Active Students
-            </h2>
+        {activeTab === 'timetable' && (
+          <TimetablePanel />
+        )}
 
-            <div className="search-wrapper">
-              <Search className="search-icon" size={20} />
-              <input
-                type="text"
-                placeholder="Search students..."
-                className="input-field"
-                value={studentSearch}
-                onChange={(e) => setStudentSearch(e.target.value)}
-              />
+        {activeTab === 'dashboard' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }} className="animate-fade-in">
+            {/* Overview Detail Grid */}
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr 1fr', gap: '20px' }}>
+              
+              {/* Faculty Profile Card */}
+              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '12px', fontWeight: '800', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Faculty Profile</span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <span style={{ fontSize: '18px', fontWeight: '800', color: '#0f172a' }}>{facultyInfo?.name || currentUser.name}</span>
+                  <span style={{ fontSize: '13px', color: '#64748b', fontWeight: '500' }}>{facultyInfo?.email || currentUser.email}</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', borderTop: '1px solid #e2e8f0', paddingTop: '10px', marginTop: '6px', fontSize: '12.5px', color: '#0f172a', fontWeight: '600' }}>
+                    <span>Department: <span style={{ color: '#475569', fontWeight: '500' }}>{facultyInfo?.department || currentUser.department || '-'}</span></span>
+                    <span>School/Division: <span style={{ color: '#475569', fontWeight: '500' }}>{facultyInfo?.school || currentUser.school || '-'} / {facultyInfo?.division || currentUser.division || '-'}</span></span>
+                    <span>Target Panel(s): <span style={{ color: '#475569', fontWeight: '500' }}>{facultyInfo?.panel || currentUser.panel || '-'}</span></span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Squad Details Card */}
+              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '12px', fontWeight: '800', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Allocated Squad Details</span>
+                </div>
+                {facultyInfo?.squad ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <span style={{ fontSize: '18px', fontWeight: '800', color: '#0f172a' }}>{facultyInfo.squad}</span>
+                    <span style={{ fontSize: '13px', color: '#64748b', fontWeight: '500' }}>LTC Student Squad Allocation</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', borderTop: '1px solid #e2e8f0', paddingTop: '10px', marginTop: '6px', fontSize: '12.5px', color: '#0f172a', fontWeight: '600' }}>
+                      <span>Total Students: <span style={{ color: '#475569', fontWeight: '500' }}>{squadStudents.length}</span></span>
+                      <span>Gender Ratio: <span style={{ color: '#475569', fontWeight: '500' }}>F: {squadStudents.filter(s => s.gender && s.gender.toLowerCase() === 'female').length} | M: {squadStudents.length - squadStudents.filter(s => s.gender && s.gender.toLowerCase() === 'female').length}</span></span>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                    <span style={{ fontSize: '13px', color: '#94a3b8', fontStyle: 'italic', fontWeight: '500' }}>
+                      No Squad allocated yet.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Squad Leader Card */}
+              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '12px', fontWeight: '800', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Designated Squad Leader</span>
+                </div>
+                {squadLeader ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <span style={{ fontSize: '18px', fontWeight: '800', color: '#0f172a' }}>{squadLeader.name}</span>
+                    <span style={{ fontSize: '13px', color: '#64748b', fontWeight: '500' }}>{squadLeader.email}</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', borderTop: '1px solid #e2e8f0', paddingTop: '10px', marginTop: '6px', fontSize: '12.5px', color: '#0f172a', fontWeight: '600' }}>
+                      <span>PRN: <code style={{ color: '#0f172a', fontFamily: 'monospace' }}>{squadLeader.prn || '-'}</code></span>
+                      <span>Phone: <code style={{ color: '#0f172a', fontFamily: 'monospace' }}>{squadLeader.phone || '-'}</code></span>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', textAlign: 'center' }}>
+                    <span style={{ fontSize: '13px', color: '#94a3b8', fontStyle: 'italic', fontWeight: '500' }}>
+                      No designated Squad Leader yet.
+                    </span>
+                  </div>
+                )}
+              </div>
+
             </div>
 
-            <div style={{ overflowX: 'auto' }}>
-              <table className="data-table">
-                <thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Panel</th><th>Type</th><th>Actions</th></tr></thead>
-                <tbody>
-                  {filteredStudents.map(s => {
-                    const isNri = s.nri === true || s.nri === 1 || String(s.nri).toLowerCase() === 'true' || String(s.nri).toLowerCase() === 'yes'
-                    return (
-                      <tr key={s.id}>
-                        <td>#{s.id}</td>
-                        <td>
-                          {s.name}
-                          {s.red_flag && (
-                            <span style={{ marginLeft: '8px', color: '#e53e3e' }} title="Red Flagged">🚩</span>
-                          )}
-                        </td>
-                        <td>{s.email}</td>
-                        <td><strong>{s.panel || 'Unassigned'}</strong></td>
-                        <td>
-                          {isNri
-                            ? <span style={{ background: '#dbeafe', color: '#1d4ed8', borderRadius: '4px', padding: '2px 8px', fontSize: '11px', fontWeight: '600' }}>NRI</span>
-                            : <span style={{ color: '#64748b', fontSize: '11px' }}>Regular</span>
-                          }
-                        </td>
-                        <td>
-                          <button
-                            className="btn btn-outline"
-                            style={{ padding: '4px 8px', fontSize: '11px', borderColor: s.red_flag ? '#e53e3e' : 'var(--border)', color: s.red_flag ? '#e53e3e' : 'var(--text-main)' }}
-                            onClick={() => handleToggleRedFlag(s.id)}
-                          >
-                            {s.red_flag ? 'Remove Flag' : 'Red Flag'}
-                          </button>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                  {students.length === 0 && <tr><td colSpan="6" style={{ textAlign: 'center' }}>No students found.</td></tr>}
-                </tbody>
-              </table>
+            {/* Active Students Table Card */}
+            <div className="glass-card">
+              <h2 style={{ fontSize: '20px', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <GraduationCap className="text-primary" /> Active Students
+              </h2>
+
+              <div className="search-wrapper">
+                <Search className="search-icon" size={20} />
+                <input
+                  type="text"
+                  placeholder="Search students..."
+                  className="input-field"
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                />
+              </div>
+
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Panel</th><th>Type</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {filteredStudents.map(s => {
+                      const isNri = s.nri === true || s.nri === 1 || String(s.nri).toLowerCase() === 'true' || String(s.nri).toLowerCase() === 'yes'
+                      return (
+                        <tr key={s.id}>
+                          <td>#{s.id}</td>
+                          <td>
+                            {s.name}
+                            {s.red_flag && (
+                              <span style={{ marginLeft: '8px', color: '#e53e3e' }} title="Red Flagged">🚩</span>
+                            )}
+                          </td>
+                          <td>{s.email}</td>
+                          <td><strong>{s.panel || 'Unassigned'}</strong></td>
+                          <td>
+                            {isNri
+                              ? <span style={{ background: '#dbeafe', color: '#1d4ed8', borderRadius: '4px', padding: '2px 8px', fontSize: '11px', fontWeight: '600' }}>NRI</span>
+                              : <span style={{ color: '#64748b', fontSize: '11px' }}>Regular</span>
+                            }
+                          </td>
+                          <td>
+                            <button
+                              className="btn btn-outline"
+                              style={{ padding: '4px 8px', fontSize: '11px', borderColor: s.red_flag ? '#e53e3e' : 'var(--border)', color: s.red_flag ? '#e53e3e' : 'var(--text-main)' }}
+                              onClick={() => handleToggleRedFlag(s.id)}
+                            >
+                              {s.red_flag ? 'Remove Flag' : 'Red Flag'}
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                    {students.length === 0 && <tr><td colSpan="6" style={{ textAlign: 'center' }}>No students found.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
@@ -706,8 +778,8 @@ export default function FacultyDashboard() {
                   <tbody>
                     {filteredStudents.map(st => {
                       const selectedSchedule = schedules.find(s => s.id === parseInt(selectedScheduleId))
-                      // Only show student if they belong to the activity's panel or activity is for ALL
-                      if (selectedSchedule && (selectedSchedule.panel === 'ALL' || selectedSchedule.panel === st.panel)) {
+                      // Show all students regardless of panel
+                      if (selectedSchedule) {
                         const existingRecord = attendanceRecords.find(a => a.student_id === st.id && a.schedule_id === selectedSchedule.id)
                         return (
                           <tr key={st.id}>
